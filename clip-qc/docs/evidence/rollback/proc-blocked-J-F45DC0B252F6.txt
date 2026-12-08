@@ -1,0 +1,20 @@
+{
+  "job_id": "J-F45DC0B252F6",
+  "attempt_no": 1,
+  "mode": "legacy-block",
+  "pid": 671,
+  "pipe_inode": "171076159",
+  "stderr_target": "pipe:[171076159]",
+  "started_at": "2026-12-08T14:31:28.464Z",
+  "age_seconds": 0.49,
+  "kill_reason": null,
+  "stderr_bytes_so_far": 0,
+  "diag": {
+    "pid": 671,
+    "state": "S",
+    "ppid": 662,
+    "wchan": "pipe_write",
+    "fd2": "pipe:[171076159]"
+  },
+  "log_path": "/workspace/clip-qc/.run-data-rb/data/jobs/J-F45DC0B252F6/attempt-001.stderr.log"
+}

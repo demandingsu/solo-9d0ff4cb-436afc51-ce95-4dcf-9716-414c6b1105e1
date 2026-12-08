@@ -1,0 +1,179 @@
+using python=/workspace/.tools/venv/bin/python strace=/workspace/.tools/bin/strace
+== scanner report (exact fixture) ==
+peak 32768 clipping {'at_limits_total': 43100, 'at_negative_minus_32768': 21550, 'at_positive_max_32767': 21550, 'clipped': True, 'first_negative_index': 2000, 'first_positive_index': 1000, 'negative_limit_value': -32768, 'positive_limit_value': 32767}
+== verbose stderr volume on flood sample ==
+255791 /workspace/clip-qc/docs/evidence/scanner-incident-verbose.stderr
+== canonical repro under strace ==
+repro exit=3 (3 = blocked reproduced as designed)
+TASK_LABEL=J-STraceDemo-0001
+scanner_pid=699
+parent_pid=698
+stderr_pipe_inode=171089080
+parent_stderr_read_fd=/proc/698/fd/5 -> pipe:[171089080]
+t= 0.00 scanner_state=t wchan=0 fd2=pipe:[171089080]
+t= 0.50 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 1.01 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 1.51 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 2.01 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 2.51 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 3.02 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 3.52 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 4.02 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 4.52 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 5.03 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 5.53 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 6.03 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 6.53 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 7.04 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 7.54 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 8.04 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 8.54 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+BLOCKED: scanner still alive and the buggy parent reader is stuck
+BLOCKED_WRITE_TARGET: pid=699 fd=2 pipe:[171089080] wchan=pipe_write state=S
+EVIDENCE_SNAPSHOT=/workspace/clip-qc/docs/evidence/repro-proc-J-STraceDemo-0001.txt
+after kill: reader alive=False result={'rc': -9, 'stdout_bytes': 0, 'stderr_bytes': 65172}
+RESULT=BLOCKED_REPRODUCED
+# strace 阻塞写调用分析 — 任务 J-STraceDemo-0001
+
+trace file: `/workspace/clip-qc/docs/evidence/repro-strace-write.log`
+
+## 任务 / 管道映射（来自复现脚本输出）
+- task_label: `J-STraceDemo-0001`
+- scanner_pid: `699`
+- parent_pid: `698`
+- pipe_inode: `171089080`
+
+## 统计
+- 全部 write 跟踪行: 527
+- 目标 stderr 管道 write 行: 481
+- 其中已成功返回字节数的 write: 480
+- 最后一次成功写: 第 487 行, pid=699, write(2<pipe:[171089080]>, 136B) = 136
+
+## 阻塞的写调用
+- 位置: trace 第 488 行（`<unfinished ...>` 表示调用进入内核后未返回）
+- 调用: `699   14:32:10.066485 write(2<pipe:[171089080]>, "[qc-scanner] pid=699 chunk=000481 block_samples=1024 scanned=492544/1920000 peak_abs=32768 at_+32767=1000 at_-32768=1000 elapsed=0.294s\n", 136 <unfinished ...>`
+- 收尾（杀进程时）: 第 526 行 `699   14:32:18.681997 <... write resumed>) = ?`
+
+该 `write(2, ...)` 把约 136 字节进度行写入已满的 stderr 管道后睡眠（`/proc/<pid>/wchan` 为 `pipe_write`，旧内核可能显示 `pipe_wait`），即卡住削波扫描子进程的阻塞写调用；fd 2 的 `pipe:[inode]` 与复现脚本/`/proc/<pid>/fd/2` 标出的管道一致。父进程若先读 stdout 再读 stderr，则双方互锁形成死锁。
+
+== real service under strace + e2e narrative ==
+[e2e] base_url=http://127.0.0.1:8011 samples_server_path=/workspace/clip-qc/samples
+[e2e] service healthy: pid=711 release=v2 log_mode=file
+  ok - GET /docs serves Swagger UI HTML
+[STEP 1] baseline scan of hand-counted clipped fixture
+  ok - POST /jobs clipped -> 201 (got 201)
+  ok - clipped job done (status=done, error=None)
+  ok - clipped absolute_peak=32768 == 32768
+  ok - +32767 count=21550 == 21550
+  ok - -32768 count=21550 == 21550
+  ok - limits total=43100 == 43100
+  ok - first run attempts=1 (got 1)
+[STEP 1b] clean sine must report zero limit samples
+  ok - clean job done
+  ok - clean sine has zero samples at either limit
+  ok - clean peak matches generator expectation (16383)
+[STEP 2] switch to legacy-block log reading and submit the stderr-flood sample
+  ok - log mode switched to legacy-block (got 200 {'pid': 711, 'previous_mode': 'file', 'mode': 'legacy-block', 'changed': True, 'runtime': {'pid': 711, 'version': '2.0.0', 'release': 'v2', 'log_mode': 'legacy-block', 'log_mode_baseline': 'file', 'uptime_seconds': 1.1, 'active_jobs': 0, 'active': [], 'data_dir': '/workspace/clip-qc/.run-data-evidence'}})
+  ok - service PID unchanged after switch (711 == 711)
+  ok - incident job accepted in legacy mode (got 201)
+  ok - legacy incident job appears in /admin/runtime
+  ok - stuck attempt uses legacy-block pipe
+  ok - stderr pipe inode recorded: 171086653
+  ok - scanner blocked in pipe write (wchan=pipe_write, fd2=pipe:[171086653])
+  evidence - proc/pipe map: /workspace/clip-qc/docs/evidence/e2e-service/proc-blocked-J-A4BCB3B3307D.txt
+  strace attach note: attach rc=1
+stdout=
+stderr=/workspace/.tools/strace-root/usr/bin/strace: attach: ptrace(PTRACE_SEIZE, 731): Operation not permitted
+
+log=/workspace/clip-qc/docs/evidence/e2e-service/strace-attach-J-A4BCB3B3307D.log
+  ok - legacy flood job remains stuck/running (status=running)
+[STEP 3] operator switches log reading to per-job file (no restart)
+  ok - log mode switched to file
+  ok - PID still unchanged after second switch (711 == 711)
+  ok - /health reports file mode
+[STEP 3b] new flood order after switch must complete and log to file
+  ok - new incident order accepted after switch
+  ok - post-switch flood job completed (status=done, error=None)
+  ok - new order ran exactly once (attempts=1)
+  ok - new order peak=32768 correct
+  ok - new order boundary counts +=1000 -=1000
+  ok - verbose stderr captured to per-attempt file (255791 bytes > 64KiB pipe)
+[STEP 4] recover stuck original job J-BAD via the sweep (selective)
+  ok - sweep endpoint ok (got 200)
+  ok - sweep recovered exactly the stuck job J-A4BCB3B3307D (recovered=['J-A4BCB3B3307D'])
+  ok - sweep reason includes pipe_blocked: ['pipe_blocked']
+  ok - healthy/completed new order is not listed for recovery
+  ok - original stuck job now done under same id (status=done, error=None)
+  ok - original job has 2 attempts (1 stuck + 1 recovery), got 2
+  ok - attempt history length=2 (got 2)
+  ok - attempt 1 recorded as killed legacy-block (status=killed, mode=legacy-block, kill=stuck_sweep)
+  ok - attempt 2 succeeded in file mode (status=succeeded, mode=file)
+  ok - report endpoint readable twice
+  ok - report is identical on repeated reads (one authoritative report per job id)
+  ok - recovered original job carries the correct clipping report (1000/1000, peak 32768)
+  ok - recover on done job is noop
+  ok - done job attempt count unchanged after noop recover
+[STEP 5] second stuck cycle: switch back to legacy, manual /recover, switch to file
+  ok - second legacy job is blocked on the stderr pipe (diag={'pid': 744, 'state': 'S', 'ppid': 711, 'wchan': 'pipe_write', 'fd2': 'pipe:[171085435]'})
+  ok - PID stable across all switches (711 == 711)
+  ok - manual recover kicks the stuck job
+  ok - manually recovered job done with exactly 2 attempts (status=done, attempts=2)
+  ok - manually recovered report correct
+[STEP 6] explicit retry re-runs under the same id and keeps report correct
+  ok - retry accepted (got 200)
+  ok - retried clipped job done
+  ok - attempts advanced to 2 (got 2)
+  ok - retried report still exactly correct
+[STEP 7] multipart upload path (the /docs 'Upload File' flow)
+  ok - upload accepted (got 201 {'id': 'J-EF4EFECA06CB', 'label': 'upload-demo', 'status': 'queued', 'attempts': 0, 'verbose': False, 'created_at': '2026-12-08T14:32:32.690Z', 'updated_at': '2026-12-08T14:32:32.690Z', 'finished_at':)
+  ok - uploaded WAV scanned with exact counts
+[STEP 8] input validation and path guards
+  ok - missing file -> 400 (got 400)
+  ok - path outside allowed roots rejected (403)
+  ok - text-with-wav-extension fails as not_a_wav (status=failed, error=not_a_wav: cannot open WAV: file does not start with RIFF id)
+  ok - 8-bit WAV rejected for width (error=unsupported_format: sample width is 1 byte(s); need 16-bit (2 bytes))
+  ok - stereo WAV rejected for channels (error=unsupported_format: channel count is 2; need mono (1 channel))
+  ok - unknown job -> 404 (got 404)
+  ok - audit event stream populated (30 events)
+  ok - job list contains the drill orders (9)
+[e2e] ALL CHECKS PASSED. jobs=9 service_pid=711
+e2e under strace exit=0
+# strace 阻塞写调用分析 — 任务 J-A4BCB3B3307D
+
+trace file: `/workspace/clip-qc/docs/evidence/service-strace-write.log`
+
+## 统计
+- 全部 write 跟踪行: 6595
+- 目标 stderr 管道 write 行: 481
+- 其中已成功返回字节数的 write: 480
+- 最后一次成功写: 第 518 行, pid=731, write(2<pipe:[171086653]>, 136B) = 136
+
+## 阻塞的写调用
+- 位置: trace 第 519 行（`<unfinished ...>` 表示调用进入内核后未返回）
+- 调用: `731   14:32:21.978263 write(2<pipe:[171086653]>, "[qc-scanner] pid=731 chunk=000481 block_samples=1024 scanned=492544/1920000 peak_abs=32768 at_+32767=1000 at_-32768=1000 elapsed=0.282s\n", 136 <unfinished ...>`
+- 收尾（杀进程时）: 第 6344 行 `711   14:32:31.834638 <... write resumed>) = 1717`
+
+该 `write(2, ...)` 把约 136 字节进度行写入已满的 stderr 管道后睡眠（`/proc/<pid>/wchan` 为 `pipe_write`，旧内核可能显示 `pipe_wait`），即卡住削波扫描子进程的阻塞写调用；fd 2 的 `pipe:[inode]` 与复现脚本/`/proc/<pid>/fd/2` 标出的管道一致。父进程若先读 stdout 再读 stderr，则双方互锁形成死锁。
+
+tools/capture_evidence.sh: line 68:   706 Killed                  QC_DATA_DIR="$DATA" QC_SAMPLES_DIR="$ROOT/samples" QC_ALLOWED_ROOTS="$ROOT/samples:$DATA" QC_LOG_MODE=file QC_RELEASE=v2 PYTHONPATH="$ROOT" "$STRACE_BIN" -f -yy -tt -e trace=write -s 260 -o "$EVID/service-strace-write.log" "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" --log-level warning > "$EVID/service-strace-server.out" 2>&1
+== rollback drill ==
+[rollback] phase v2: start fixed release (file logging)
+[rollback] v2 up pid=777 release=v2 mode=file
+[rollback] R1=J-A53AD794E181 report ready peak=32768 clipped=43100
+[rollback] v2 stopped (simulated deploy rollback / container recreate)
+[rollback] phase v1: start rolled-back baseline with legacy-block default, SAME data dir
+[rollback] v1 up pid=785 release=v1 mode=legacy-block
+[rollback] PASS: v2 report R1 is readable and byte-semantically identical under v1
+[rollback] PASS: /docs served by rolled-back service
+[rollback] PASS: job list still contains R1 (total 1)
+[rollback] PASS: normal new order R2 accepted and completed under v1 (1 attempt)
+[rollback] R3=J-B5D0D2698E07 blocked pid=794 pipe=[171085449] wchan=pipe_write
+[rollback] switched v1 log reading to file; PID still 785
+[rollback] PASS: stuck R3 recovered under original id: attempts=2, report correct
+[rollback] v1 stopped
+[rollback] phase v2: roll forward again against the same volume
+[rollback] PASS: report J-A53AD794E181 still queryable after forward roll (clipped_total=43100)
+[rollback] PASS: report J-C6447CB80E9C still queryable after forward roll (clipped_total=43100)
+[rollback] PASS: report J-B5D0D2698E07 still queryable after forward roll (clipped_total=2000)
+[rollback] ROLLBACK DRILL PASSED: rollback affects only new intake; all reports remain queryable
+EVIDENCE PACKAGE READY in /workspace/clip-qc/docs/evidence

@@ -1,0 +1,54 @@
+# Clip-QC local clipping inspection service.
+#
+# Quick start:
+#   docker compose up --build
+# then open http://localhost:8000/docs
+#
+# The ./samples directory is bind-mounted read-only; the same fixtures are
+# baked into the image at /samples as a fallback.
+services:
+  qc-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Build a rollback image with: QC_TAG=v1 QC_RELEASE=v1 docker compose build
+        RELEASE: ${QC_RELEASE:-v2}
+    image: clip-qc:${QC_TAG:-v2}
+    container_name: clip-qc-api
+    ports:
+      - "${QC_PORT:-8000}:8000"
+    environment:
+      QC_DATA_DIR: /data
+      QC_SAMPLES_DIR: /samples
+      QC_ALLOWED_ROOTS: /samples:/data
+      # file        -> child stderr redirected to data/jobs/<id>/attempt-NNN.stderr.log (default, safe)
+      # pipe-drain  -> stderr=PIPE with a dedicated drain thread writing the same log
+      # legacy-block-> stderr=PIPE drained only after stdout (reproduces the pipe-full deadlock)
+      QC_LOG_MODE: ${QC_LOG_MODE:-file}
+      QC_RELEASE: ${QC_RELEASE:-v2}
+      QC_JOB_TIMEOUT_SECONDS: ${QC_JOB_TIMEOUT_SECONDS:-120}
+      QC_MAX_ATTEMPTS: ${QC_MAX_ATTEMPTS:-5}
+    volumes:
+      - qc-data:/data
+      - ./samples:/samples:ro
+    # Allows `docker compose exec qc-api strace -f -p <scanner_pid>`
+    # against a scanner that is not a descendant of the exec shell.
+    cap_add:
+      - SYS_PTRACE
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -I
+        - -c
+        - "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); sys.exit(0 if r.status == 200 else 1)"
+      interval: 5s
+      timeout: 4s
+      start_period: 15s
+      retries: 30
+
+volumes:
+  qc-data:
+    name: clip-qc-data

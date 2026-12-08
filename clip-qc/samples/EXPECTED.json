@@ -1,0 +1,67 @@
+{
+  "clean_sine_16k_mono_s16.wav": {
+    "absolute_peak": 16383,
+    "at_limits_total": 0,
+    "at_negative_minus_32768": 0,
+    "at_positive_max_32767": 0,
+    "channels": 1,
+    "duration_seconds": 2.0,
+    "file": "clean_sine_16k_mono_s16.wav",
+    "first_negative_index": -1,
+    "first_positive_index": -1,
+    "note": "440 Hz sine at amplitude 16383; must report no samples at either limit",
+    "sample_rate_hz": 16000,
+    "sample_width_bytes": 2,
+    "samples": 32000
+  },
+  "clipped_limits_44k1_mono_s16.wav": {
+    "absolute_peak": 32768,
+    "at_limits_total": 43100,
+    "at_negative_minus_32768": 21550,
+    "at_positive_max_32767": 21550,
+    "channels": 1,
+    "duration_seconds": 1.0,
+    "file": "clipped_limits_44k1_mono_s16.wav",
+    "first_negative_index": 2000,
+    "first_positive_index": 1000,
+    "sample_rate_hz": 44100,
+    "sample_width_bytes": 2,
+    "samples": 44100
+  },
+  "incident_stderr_clip_16k_mono_s16.wav": {
+    "absolute_peak": 32768,
+    "at_limits_total": 2000,
+    "at_negative_minus_32768": 1000,
+    "at_positive_max_32767": 1000,
+    "channels": 1,
+    "duration_seconds": 120.0,
+    "file": "incident_stderr_clip_16k_mono_s16.wav",
+    "first_negative_index": 1000,
+    "first_positive_index": 0,
+    "sample_rate_hz": 16000,
+    "sample_width_bytes": 2,
+    "samples": 1920000,
+    "scanner_verbose": {
+      "block_frames": 1024,
+      "chunks": 1875,
+      "note": "scanner --verbose emits one ~100-byte line per 1024 frames; the resulting stderr is far above the 65536-byte pipe capacity"
+    }
+  },
+  "negative_cases": [
+    {
+      "expect_reject_code": "unsupported_format",
+      "file": "pcm_u8_8k_mono.wav",
+      "reason": "8-bit unsigned PCM is not 16-bit"
+    },
+    {
+      "expect_reject_code": "unsupported_format",
+      "file": "stereo_s16_22050.wav",
+      "reason": "stereo is not mono"
+    },
+    {
+      "expect_reject_code": "not_a_wav",
+      "file": "not_a_wav.wav",
+      "reason": "plain text with .wav extension"
+    }
+  ]
+}

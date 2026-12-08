@@ -1,0 +1,38 @@
+job_id=J-6734A6F8AA7E
+service_pid=506
+scanner_pid=530
+pipe_inode=171071701
+runtime_entry={
+  "job_id": "J-6734A6F8AA7E",
+  "attempt_no": 1,
+  "mode": "legacy-block",
+  "pid": 530,
+  "pipe_inode": "171071701",
+  "stderr_target": "pipe:[171071701]",
+  "started_at": "2026-12-08T14:28:55.773Z",
+  "age_seconds": 0.49,
+  "kill_reason": null,
+  "stderr_bytes_so_far": 0,
+  "diag": {
+    "pid": 530,
+    "state": "S",
+    "ppid": 506,
+    "wchan": "pipe_write",
+    "fd2": "pipe:[171071701]"
+  },
+  "log_path": "/workspace/clip-qc/.run-data/jobs/J-6734A6F8AA7E/attempt-001.stderr.log"
+}
+
+--- /proc/530/status (State/PPid) ---
+State:	S (sleeping)
+PPid:	506
+Threads:	1
+--- /proc/530/wchan ---
+pipe_write
+--- ls -l /proc/530/fd/2 ---
+/proc/530/fd/2 -> pipe:[171071701]
+--- pipe endpoints held by service pid 506 ---
+service fd 18 -> pipe:[171071701]
+--- all pipe fds of scanner ---
+scanner fd 1 -> pipe:[171071700]
+scanner fd 2 -> pipe:[171071701]

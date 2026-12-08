@@ -1,0 +1,3 @@
+#!/bin/bash
+export LD_LIBRARY_PATH="/workspace/.tools/strace-root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec /workspace/.tools/strace-root/usr/bin/strace "$@"

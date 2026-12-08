@@ -1,0 +1,119 @@
+===================================================================
+ [1/4] generate deterministic fixtures
+===================================================================
+fixtures written to samples
+  clipped_limits_44k1_mono_s16.wav: peak=32768 +32767=21550 -32768=21550
+  clean_sine_16k_mono_s16.wav: peak=16383 +32767=0 -32768=0
+  incident_stderr_clip_16k_mono_s16.wav: peak=32768 +32767=1000 -32768=1000
+  negative_cases: [{'file': 'pcm_u8_8k_mono.wav', 'expect_reject_code': 'unsupported_format', 'reason': '8-bit unsigned PCM is not 16-bit'}, {'file': 'stereo_s16_22050.wav', 'expect_reject_code': 'unsupported_format', 'reason': 'stereo is not mono'}, {'file': 'not_a_wav.wav', 'expect_reject_code': 'not_a_wav', 'reason': 'plain text with .wav extension'}]
+===================================================================
+ [2/4] scanner unit/contract tests
+===================================================================
+test_clean_sine_has_no_limit_hits (tests.test_scanner.ScannerTests.test_clean_sine_has_no_limit_hits) ... ok
+test_exact_clipped_fixture (tests.test_scanner.ScannerTests.test_exact_clipped_fixture) ... ok
+test_incident_fixture_counts_and_stderr_flood (tests.test_scanner.ScannerTests.test_incident_fixture_counts_and_stderr_flood) ... ok
+test_missing_file (tests.test_scanner.ScannerTests.test_missing_file) ... ok
+test_negative_cases_rejected (tests.test_scanner.ScannerTests.test_negative_cases_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.229s
+
+OK
+===================================================================
+ [3/4] stuck-sweep selectivity tests
+===================================================================
+test_sweep_recovers_only_pipe_blocked (tests.test_sweep.SweepSelectivityTests.test_sweep_recovers_only_pipe_blocked) ... ok
+/usr/lib/python3.11/subprocess.py:1125: ResourceWarning: subprocess 965 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+
+----------------------------------------------------------------------
+Ran 1 test in 0.281s
+
+OK
+===================================================================
+ [4/4] full service + e2e narrative scenario
+===================================================================
+test_full_narrative_scenario (tests.test_service.ServiceScenarioTests.test_full_narrative_scenario) ... [e2e] base_url=http://127.0.0.1:38559 samples_server_path=/workspace/clip-qc/samples
+[e2e] service healthy: pid=968 release=v2 log_mode=file
+  ok - GET /docs serves Swagger UI HTML
+[STEP 1] baseline scan of hand-counted clipped fixture
+  ok - POST /jobs clipped -> 201 (got 201)
+  ok - clipped job done (status=done, error=None)
+  ok - clipped absolute_peak=32768 == 32768
+  ok - +32767 count=21550 == 21550
+  ok - -32768 count=21550 == 21550
+  ok - limits total=43100 == 43100
+  ok - first run attempts=1 (got 1)
+[STEP 1b] clean sine must report zero limit samples
+  ok - clean job done
+  ok - clean sine has zero samples at either limit
+  ok - clean peak matches generator expectation (16383)
+[STEP 2] switch to legacy-block log reading and submit the stderr-flood sample
+  ok - log mode switched to legacy-block (got 200 {'pid': 968, 'previous_mode': 'file', 'mode': 'legacy-block', 'changed': True, 'runtime': {'pid': 968, 'version': '2.0.0', 'release': 'v2', 'log_mode': 'legacy-block', 'log_mode_baseline': 'file', 'uptime_seconds': 0.9, 'active_jobs': 0, 'active': [], 'data_dir': '/tmp/clip-qc-service-wyeqpzwq/data'}})
+  ok - service PID unchanged after switch (968 == 968)
+  ok - incident job accepted in legacy mode (got 201)
+  ok - legacy incident job appears in /admin/runtime
+  ok - stuck attempt uses legacy-block pipe
+  ok - stderr pipe inode recorded: 171164728
+  ok - scanner blocked in pipe write (wchan=pipe_write, fd2=pipe:[171164728])
+  evidence - proc/pipe map: /tmp/clip-qc-service-wyeqpzwq/evidence/proc-blocked-J-9A948B4E991B.txt
+  ok - legacy flood job remains stuck/running (status=running)
+[STEP 3] operator switches log reading to per-job file (no restart)
+  ok - log mode switched to file
+  ok - PID still unchanged after second switch (968 == 968)
+  ok - /health reports file mode
+[STEP 3b] new flood order after switch must complete and log to file
+  ok - new incident order accepted after switch
+  ok - post-switch flood job completed (status=done, error=None)
+  ok - new order ran exactly once (attempts=1)
+  ok - new order peak=32768 correct
+  ok - new order boundary counts +=1000 -=1000
+  ok - verbose stderr captured to per-attempt file (255791 bytes > 64KiB pipe)
+[STEP 4] recover stuck original job J-BAD via the sweep (selective)
+  ok - sweep endpoint ok (got 200)
+  ok - sweep recovered exactly the stuck job J-9A948B4E991B (recovered=['J-9A948B4E991B'])
+  ok - sweep reason includes pipe_blocked: ['pipe_blocked']
+  ok - healthy/completed new order is not listed for recovery
+  ok - original stuck job now done under same id (status=done, error=None)
+  ok - original job has 2 attempts (1 stuck + 1 recovery), got 2
+  ok - attempt history length=2 (got 2)
+  ok - attempt 1 recorded as killed legacy-block (status=killed, mode=legacy-block, kill=stuck_sweep)
+  ok - attempt 2 succeeded in file mode (status=succeeded, mode=file)
+  ok - report endpoint readable twice
+  ok - report is identical on repeated reads (one authoritative report per job id)
+  ok - recovered original job carries the correct clipping report (1000/1000, peak 32768)
+  ok - recover on done job is noop
+  ok - done job attempt count unchanged after noop recover
+[STEP 5] second stuck cycle: switch back to legacy, manual /recover, switch to file
+  ok - second legacy job is blocked on the stderr pipe (diag={'pid': 988, 'state': 'S', 'ppid': 968, 'wchan': 'pipe_write', 'fd2': 'pipe:[171157183]'})
+  ok - PID stable across all switches (968 == 968)
+  ok - manual recover kicks the stuck job
+  ok - manually recovered job done with exactly 2 attempts (status=done, attempts=2)
+  ok - manually recovered report correct
+[STEP 6] explicit retry re-runs under the same id and keeps report correct
+  ok - retry accepted (got 200)
+  ok - retried clipped job done
+  ok - attempts advanced to 2 (got 2)
+  ok - retried report still exactly correct
+[STEP 7] multipart upload path (the /docs 'Upload File' flow)
+  ok - upload accepted (got 201 {'id': 'J-71A26EF761CC', 'label': 'upload-demo', 'status': 'queued', 'attempts': 0, 'verbose': False, 'created_at': '2026-12-08T14:50:52.206Z', 'updated_at': '2026-12-08T14:50:52.206Z', 'finished_at':)
+  ok - uploaded WAV scanned with exact counts
+[STEP 8] input validation and path guards
+  ok - missing file -> 400 (got 400)
+  ok - path outside allowed roots rejected (403)
+  ok - text-with-wav-extension fails as not_a_wav (status=failed, error=not_a_wav: cannot open WAV: file does not start with RIFF id)
+  ok - 8-bit WAV rejected for width (error=unsupported_format: sample width is 1 byte(s); need 16-bit (2 bytes))
+  ok - stereo WAV rejected for channels (error=unsupported_format: channel count is 2; need mono (1 channel))
+  ok - unknown job -> 404 (got 404)
+  ok - audit event stream populated (30 events)
+  ok - job list contains the drill orders (9)
+ok
+
+----------------------------------------------------------------------
+Ran 1 test in 11.812s
+
+OK
+[e2e] ALL CHECKS PASSED. jobs=9 service_pid=968
+
+SELF-TEST PASSED

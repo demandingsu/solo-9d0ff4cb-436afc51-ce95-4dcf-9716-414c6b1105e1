@@ -1,0 +1,14 @@
+# Local runtime data (SQLite, per-job logs, fixtures generation output)
+data/
+.run-data
+.run-data-*
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# OS/editor
+.DS_Store
+*.swp

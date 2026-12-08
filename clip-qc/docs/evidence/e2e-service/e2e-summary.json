@@ -1,0 +1,11 @@
+{
+  "service_pid": 711,
+  "clip_id": "J-9E2718E763FD",
+  "clean_id": "J-15F1A9861C69",
+  "bad_id": "J-A4BCB3B3307D",
+  "new_id": "J-646FAA23200C",
+  "man_id": "J-C558F63BB912",
+  "upload_id": "J-EF4EFECA06CB",
+  "evidence_dir": "/workspace/clip-qc/docs/evidence/e2e-service",
+  "job_count": 9
+}

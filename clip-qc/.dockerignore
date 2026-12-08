@@ -1,0 +1,14 @@
+.git
+.gitignore
+.tools
+data
+.run-data
+.run-data-*
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.venv
+venv
+docs/evidence/*.log

@@ -1,0 +1,19 @@
+[rollback] phase v2: start fixed release (file logging)
+[rollback] v2 up pid=777 release=v2 mode=file
+[rollback] R1=J-A53AD794E181 report ready peak=32768 clipped=43100
+[rollback] v2 stopped (simulated deploy rollback / container recreate)
+[rollback] phase v1: start rolled-back baseline with legacy-block default, SAME data dir
+[rollback] v1 up pid=785 release=v1 mode=legacy-block
+[rollback] PASS: v2 report R1 is readable and byte-semantically identical under v1
+[rollback] PASS: /docs served by rolled-back service
+[rollback] PASS: job list still contains R1 (total 1)
+[rollback] PASS: normal new order R2 accepted and completed under v1 (1 attempt)
+[rollback] R3=J-B5D0D2698E07 blocked pid=794 pipe=[171085449] wchan=pipe_write
+[rollback] switched v1 log reading to file; PID still 785
+[rollback] PASS: stuck R3 recovered under original id: attempts=2, report correct
+[rollback] v1 stopped
+[rollback] phase v2: roll forward again against the same volume
+[rollback] PASS: report J-A53AD794E181 still queryable after forward roll (clipped_total=43100)
+[rollback] PASS: report J-C6447CB80E9C still queryable after forward roll (clipped_total=43100)
+[rollback] PASS: report J-B5D0D2698E07 still queryable after forward roll (clipped_total=2000)
+[rollback] ROLLBACK DRILL PASSED: rollback affects only new intake; all reports remain queryable

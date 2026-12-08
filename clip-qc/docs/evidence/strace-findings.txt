@@ -1,0 +1,23 @@
+# strace 阻塞写调用分析 — 任务 J-STraceDemo-0001
+
+trace file: `docs/evidence/repro-strace-write.log`
+
+## 任务 / 管道映射（来自复现脚本输出）
+- task_label: `J-STraceDemo-0001`
+- scanner_pid: `699`
+- parent_pid: `698`
+- pipe_inode: `171089080`
+
+## 统计
+- 全部 write 跟踪行: 527
+- 目标 stderr 管道 write 行: 481
+- 其中已成功返回字节数的 write: 480
+- 最后一次成功写: 第 487 行, pid=699, write(2<pipe:[171089080]>, 136B) = 136
+
+## 阻塞的写调用
+- 位置: trace 第 488 行（`<unfinished ...>` 表示调用进入内核后未返回）
+- 调用: `699   14:32:10.066485 write(2<pipe:[171089080]>, "[qc-scanner] pid=699 chunk=000481 block_samples=1024 scanned=492544/1920000 peak_abs=32768 at_+32767=1000 at_-32768=1000 elapsed=0.294s\n", 136 <unfinished ...>`
+- 同进程恢复: 第 526 行 `699   14:32:18.681997 <... write resumed>) = ?`
+- 进程结局: 第 527 行 `699   14:32:18.683426 +++ killed by SIGKILL +++`（恢复流程杀子进程）
+
+该 `write(2, ...)` 把约 136 字节进度行写入已满的 stderr 管道后睡眠（`/proc/<pid>/wchan` 为 `pipe_write`，旧内核可能显示 `pipe_wait`），即卡住削波扫描子进程的阻塞写调用；fd 2 的 `pipe:[inode]` 与复现脚本/`/proc/<pid>/fd/2` 标出的管道一致。父进程若先读 stdout 再读 stderr，则双方互锁形成死锁。

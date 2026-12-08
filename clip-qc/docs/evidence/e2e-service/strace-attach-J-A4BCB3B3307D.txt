@@ -1,0 +1,5 @@
+attach rc=1
+stdout=
+stderr=/workspace/.tools/strace-root/usr/bin/strace: attach: ptrace(PTRACE_SEIZE, 731): Operation not permitted
+
+log=/workspace/clip-qc/docs/evidence/e2e-service/strace-attach-J-A4BCB3B3307D.log

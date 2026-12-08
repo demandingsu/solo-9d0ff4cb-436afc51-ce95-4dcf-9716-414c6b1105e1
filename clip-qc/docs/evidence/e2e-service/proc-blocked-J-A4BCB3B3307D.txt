@@ -1,0 +1,38 @@
+job_id=J-A4BCB3B3307D
+service_pid=711
+scanner_pid=731
+pipe_inode=171086653
+runtime_entry={
+  "job_id": "J-A4BCB3B3307D",
+  "attempt_no": 1,
+  "mode": "legacy-block",
+  "pid": 731,
+  "pipe_inode": "171086653",
+  "stderr_target": "pipe:[171086653]",
+  "started_at": "2026-12-08T14:32:22.058Z",
+  "age_seconds": 0.49,
+  "kill_reason": null,
+  "stderr_bytes_so_far": 0,
+  "diag": {
+    "pid": 731,
+    "state": "S",
+    "ppid": 711,
+    "wchan": "pipe_write",
+    "fd2": "pipe:[171086653]"
+  },
+  "log_path": "/workspace/clip-qc/.run-data-evidence/jobs/J-A4BCB3B3307D/attempt-001.stderr.log"
+}
+
+--- /proc/731/status (State/PPid) ---
+State:	S (sleeping)
+PPid:	711
+Threads:	1
+--- /proc/731/wchan ---
+pipe_write
+--- ls -l /proc/731/fd/2 ---
+/proc/731/fd/2 -> pipe:[171086653]
+--- pipe endpoints held by service pid 711 ---
+service fd 18 -> pipe:[171086653]
+--- all pipe fds of scanner ---
+scanner fd 1 -> pipe:[171086652]
+scanner fd 2 -> pipe:[171086653]

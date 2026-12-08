@@ -1,0 +1,2 @@
+This is deliberately not a WAV file.
+The scanner must reject it with code not_a_wav and exit 2.

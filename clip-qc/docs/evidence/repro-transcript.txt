@@ -1,0 +1,28 @@
+TASK_LABEL=J-STraceDemo-0001
+scanner_pid=699
+parent_pid=698
+stderr_pipe_inode=171089080
+parent_stderr_read_fd=/proc/698/fd/5 -> pipe:[171089080]
+t= 0.00 scanner_state=t wchan=0 fd2=pipe:[171089080]
+t= 0.50 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 1.01 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 1.51 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 2.01 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 2.51 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 3.02 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 3.52 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 4.02 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 4.52 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 5.03 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 5.53 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 6.03 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 6.53 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 7.04 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 7.54 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 8.04 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+t= 8.54 scanner_state=S wchan=pipe_write fd2=pipe:[171089080]
+BLOCKED: scanner still alive and the buggy parent reader is stuck
+BLOCKED_WRITE_TARGET: pid=699 fd=2 pipe:[171089080] wchan=pipe_write state=S
+EVIDENCE_SNAPSHOT=/workspace/clip-qc/docs/evidence/repro-proc-J-STraceDemo-0001.txt
+after kill: reader alive=False result={'rc': -9, 'stdout_bytes': 0, 'stderr_bytes': 65172}
+RESULT=BLOCKED_REPRODUCED

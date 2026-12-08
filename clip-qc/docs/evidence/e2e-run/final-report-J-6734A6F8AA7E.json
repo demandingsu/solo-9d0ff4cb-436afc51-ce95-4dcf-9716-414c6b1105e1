@@ -1,0 +1,41 @@
+{
+  "job_id": "J-6734A6F8AA7E",
+  "attempt_seq": 2,
+  "updated_at": "2026-12-08T14:29:02.084Z",
+  "report": {
+    "absolute_peak": 32768,
+    "clipping": {
+      "at_limits_total": 2000,
+      "at_negative_minus_32768": 1000,
+      "at_positive_max_32767": 1000,
+      "clipped": true,
+      "first_negative_index": 1000,
+      "first_positive_index": 0,
+      "negative_limit_value": -32768,
+      "positive_limit_value": 32767
+    },
+    "duration_seconds": 120.0,
+    "format": {
+      "channels": 1,
+      "compression": "NONE",
+      "sample_rate_hz": 16000,
+      "sample_width_bytes": 2
+    },
+    "full_scale_magnitude": 32768,
+    "header_frames": 1920000,
+    "ok": true,
+    "peak_percent_of_full_scale": 100.0,
+    "peak_sample_index": 1000,
+    "peak_sample_value": -32768,
+    "samples_scanned": 1920000,
+    "scanner": {
+      "block_samples": 1024,
+      "chunks": 1875,
+      "elapsed_seconds": 0.6918,
+      "pid": 536,
+      "python": "3.11.2"
+    },
+    "sha256": "e7b71629e364580bc52d00b2a1629dbcb24f88a873051f5d37b9f9d4d082858c",
+    "wav_path": "/workspace/clip-qc/samples/incident_stderr_clip_16k_mono_s16.wav"
+  }
+}
