@@ -27,6 +27,10 @@
 | 每单可查尝试次数 | `GET /jobs/{id}` 返回 `attempts` 与 `attempts_list`（每次模式/PID/inode/状态/杀因/错误） | e2e 断言 2 次尝试明细 |
 | 回退只影响后续接单，已有报告仍可查 | SQLite（WAL）持久化 jobs/attempts/reports/events/kv 于数据卷；schema 稳定 additive；`tools/rollback_demo.py` 做 v2→v1(legacy 基线)→v2 同库重启 | 回退演练：v2 报告在 v1 下逐字节一致可读，回滚后三份报告均可查 |
 | 可启动 Docker Compose，从 /docs 演示 | `Dockerfile` + `docker-compose.yml`（含健康检查、命名卷、只读样例挂载、`SYS_PTRACE` 供容器内 strace、镜像内置 strace） | Compose YAML 校验通过；应用以本地 uvicorn 全量自测 |
+| 整场 ZIP 收包 API（按文件名回工单号） | `POST /packages`：1 MiB 分块流式落盘 → 流式解包（CRC/截断检测）→ RIFF 头逐段校验（缺帧/非 16-bit 单声道 PCM）→ 全通过才每段建单并启动扫描；`GET /packages(/{id})` 查询 | `tests/test_package_ingest.py` 14 项 + `tests/test_package_api.py` 5 项全绿 |
+| 坏包区分包损坏/段错误，不留单不扫描 | 包级 `scope=package`：`zip_truncated`/`entry_crc_mismatch`/`not_a_zip` 等；段级 `scope=entry`：`wav_missing_frames`/`wav_unsupported_format` 等并带段名；拒绝即清 staging，仅写退件审计行 | 截断/CRC/末段少一帧（CRC 正常）三类样例实测均 422 且工单数零增长 |
+| 连退三次服务不重启、旧报告可查、随后收好包 | 收包在请求线程内完成，异常不进事件循环、不动管理器状态；退件只落 `packages`/`events` 表 | e2e：连退 3 包后 `/health.pid` 不变、旧报告 200 可读，再收好包 4 单全 done |
+| 4×32 MiB 收包峰值 RSS 增量 ≤ 32 MiB | 全程流式（上传分块 spool、`ZipExtFile.read(1MiB)`、硬链接入工单目录），无整包/整段入内存；`/admin/runtime.rss_bytes` 可测 | 实测 128 MiB STORED 包 RSS 增量约 **4.3 MiB**（预算 32 MiB） |
 | 完工核对与自测、说明实测与未完成项 | `tools/self_test.sh`；本 README 第 8/9 节 | `SELF-TEST PASSED` |
 
 ---
@@ -40,13 +44,17 @@
 ┌──────────────────────────────────────────────┐
 │ app/main.py  FastAPI 路由 + Pydantic 模型      │
 │ app/manager.py JobManager（每单一条 chain 线程）│
-│   ├─ 提交：JSON 路径 或 multipart 上传         │
+│   ├─ 提交：JSON 路径 / multipart 单段 / 整场 ZIP│
+│   │        （package_ingest 流式 spool+解包+    │
+│   │         RIFF 头校验，全过才每段建单）        │
 │   ├─ 每尝试：Popen([python -I, app/scanner.py])│
 │   ├─ 看门狗 Timer（超时 SIGKILL）              │
 │   ├─ 三种 stderr 管道模式（见第 5 节）          │
 │   └─ 恢复/巡检：kill 阻塞子进程 → 同号下一尝试  │
+│ app/package_ingest.py 流式收包/坏包分类         │
 │ app/storage.py SQLite(WAL)                     │
-│   jobs / attempts / reports(每单一行) / events │
+│   jobs / attempts / reports(每单一行) /        │
+│   packages + package_entries / events          │
 └───────────────┬──────────────────────────────┘
                 │ stdout: 仅一个 JSON 报告（小，不堵）
                 │ stderr: 进度日志（洪水样例 > 64 KiB）
@@ -143,6 +151,47 @@ curl -s -X POST localhost:8000/admin/log-mode -H 'Content-Type: application/json
      -d '{"mode":"legacy-block"}'
 curl -s localhost:8000/health        # pid 与切换前相同
 ```
+
+### 4.1 整场 ZIP 收包（`POST /packages`，/docs 的 `packages` 分组）
+
+录音机按场次交一个 ZIP，包内是**文件名各异的 16 位单声道 PCM WAV**。服务先把
+整包验过（ZIP 结构 + 每段 WAV 头与帧数），才按文件名返回每段工单号；任何一段
+不过关则整包退回，**不留工单、不触发扫描**。
+
+```bash
+# 好包：201，entries[].name -> entries[].job_id
+curl -s -X POST localhost:8000/packages \
+     -F "file=@samples/packages/session_good.zip;type=application/zip" | python -m json.tool
+
+# 坏包：422，detail.scope 区分“包损坏 (package)”还是“哪一段出错 (entry)”
+curl -s -X POST localhost:8000/packages \
+     -F "file=@samples/packages/session_missing_frame.zip;type=application/zip"
+# -> detail: {scope:"entry", reason:"wav_missing_frames",
+#             entry:"recorder01_sessionA_seg04_16k_mono_s16.wav",
+#             details:{declared_frames:8000, actual_frames:7999, missing_frames:1}}
+curl -s -X POST localhost:8000/packages \
+     -F "file=@samples/packages/corrupt_truncated.zip;type=application/zip"
+# -> detail: {scope:"package", reason:"zip_truncated", ...}
+
+# 收包记录与每段状态/峰值/削波计数
+curl -s localhost:8000/packages | python -m json.tool
+curl -s localhost:8000/packages/P-XXXXXXXXXXXX | python -m json.tool
+```
+
+退件词汇（HTTP 422，`detail` 对象）：
+
+| scope | reason | 含义 |
+|---|---|---|
+| `package` | `not_a_zip` / `zip_truncated` | 不是 ZIP / ZIP 截断（缺 EOCD 中央目录尾） |
+| `package` | `entry_crc_mismatch` | 条目 CRC-32 与中央目录不符（含出错条目名） |
+| `package` | `nested_entry` / `unsafe_entry_name` / `duplicate_entry` / `non_wav_entry` / `empty_package` / `too_large` / `too_many_entries` / `encrypted_entry` | 包结构与限额问题 |
+| `entry` | `wav_missing_frames` | WAV 头声明的音频帧没有实际载荷那么多（含 `missing_frames`） |
+| `entry` | `wav_unsupported_format` / `not_a_wav` / `wav_malformed` | 该段不是 16-bit 单声道 PCM 或头损坏（含段名） |
+
+内存口径：上传以 1 MiB 分块 spool 到 `data/staging/<P-id>/upload.zip`，解包同样
+分块流式写盘，WAV 校验只读 44 字节级 RIFF 头与文件偏移；通过后用**硬链接**把
+段文件接入各工单目录（跨文件系统回退为分块拷贝），随即删除 staging。整包与整段
+PCM 从不停留在 API 进程内存中。
 
 ## 5. 削波判定口径
 
@@ -267,6 +316,26 @@ Compose 文件经 PyYAML 结构校验。
    （扫描 PID 794，`pipe:[171085449]`）堵塞，切 file 后 PID 仍 785，
    recover 后 attempts=2 报告正确；再前进 v2，R1/R2/R3 报告全部可查。
    转录：[`docs/evidence/rollback-transcript.txt`](docs/evidence/rollback-transcript.txt)。
+6. **整场收包（本次新增）** `tests/test_package_ingest.py`（14 项）与
+   `tests/test_package_api.py`（对实跑 uvicorn，5 项）：
+   - 好包 `session_good.zip` → 201，4 个互异文件名各得一个工单号；段 1/3 有削波
+     （`at_limits_total` 400/800、`absolute_peak=32768`），段 2/4 无削波（峰值
+     12000/8000），与 `packages/EXPECTED.json` 及**逐段 `/jobs/upload` 同字节
+     上传**的报告逐字段一致（峰值、`at_limits_total` 完全相同）。
+   - 三类坏包均 422 且**工单数零增长、无扫描 attempt、staging 无残留**：
+     截断 ZIP → `scope=package, reason=zip_truncated`；CRC 不符 →
+     `scope=package, reason=entry_crc_mismatch`（附段名）；末段少一帧且 CRC
+     正常 → `scope=entry, reason=wav_missing_frames, missing_frames=1`，
+     明确点到 `...seg04....wav`。
+   - 连退三个坏包后 `/health.pid` 与测试开始时相同（服务未重启），既有报告
+     `GET /jobs/{id}/report` 全部 200 可读；随后再收好包，4 单全部 `done`。
+   - **内存实测**（`/admin/runtime.rss_bytes`，上传期间 20 ms 轮询）：
+     4 段各 32 MiB PCM、ZIP_STORED（线上传输 134 218 566 字节 ≈ 128 MiB）时，
+     空闲基线 RSS ≈ 51.9 MiB，收包峰值 ≈ 56.1 MiB，**增量约 4.3 MiB**，
+     远低于 32 MiB 上限；DEFLATED 小包增量约 5.5 MiB。扫描在独立子进程完成，
+     不计入 API 进程 RSS。
+   - 另含非 ZIP 上传、嵌套/`..` 路径条目、重名条目、非 `.wav` 条目、空包、
+     spool 超限等结构负例。
 
 ## 9. 未完成项 / 已知限制
 
@@ -284,6 +353,13 @@ Compose 文件经 PyYAML 结构校验。
   `QC_ALLOWED_ROOTS` 默认仅允许样例目录与数据目录，上传内容落数据目录。
 - 扫描为单进程标准库实现，分块读取可处理长文件，但数小时级音频的 Python 计数
   仍有优化空间（可换 numpy/向量化或多进程）；当前样例 120 s 全扫描约 0.3 s 量级。
+- 收包默认只接受**扁平** ZIP（无目录条目）、`.wav` 成员、文件名互不相同；
+  限额由 `QC_PACKAGE_MAX_BYTES`（默认 512 MiB）与 `QC_PACKAGE_MAX_ENTRIES`
+  （默认 64）控制，可按现场场次规模调整。收包校验为串行（一把包级锁），
+  面向值班网的单场提交场景；高并发多场同时上传需再做队列化。
+- 收包的 WAV 校验是**头级**校验（RIFF/ fmt / data 长度与实际文件偏移），
+  数值扫描仍由既有的 `scanner.py` 子进程完成，口径与逐段下单完全相同；
+  头级通过但 PCM 字节级异常的极端情况由扫描器 `decode_error` 兜底。
 - `/docs` 的 Swagger UI 静态资源默认从 CDN 加载；纯离线浏览器需另行 vendor
   swagger-ui 资源（API 本身与 `/openapi.json` 不依赖 CDN）。
 - 按约定未创建 git commit；所有改动均在工作区 `clip-qc/` 下，可自行审查后提交。
@@ -297,14 +373,16 @@ clip-qc/
 ├── requirements.txt
 ├── README.md                  # 本文件
 ├── app/
-│   ├── main.py                # FastAPI 路由（/docs、/jobs、/admin）
-│   ├── manager.py             # 子进程编排/三模式/看门狗/恢复/巡检/ /proc 诊断
-│   ├── storage.py            # SQLite 持久化
+│   ├── main.py                # FastAPI 路由（/docs、/jobs、/packages、/admin）
+│   ├── manager.py             # 子进程编排/三模式/看门狗/恢复/巡检/收包/ /proc 诊断
+│   ├── package_ingest.py      # 流式 ZIP 收包 + RIFF/WAV 头级校验（坏包分类）
+│   ├── storage.py            # SQLite 持久化（jobs/attempts/reports/packages/events）
 │   ├── scanner.py             # 扫描子进程（纯标准库，stdout 一个 JSON）
 │   ├── schemas.py             # 请求/响应模型
 │   └── config.py              # 环境配置与路径白名单
 ├── tools/
 │   ├── make_fixtures.py       # 生成确定性 WAV + EXPECTED.json
+│   ├── make_package_fixtures.py # 生成整场 ZIP 样例（好包/缺帧/截断/CRC 坏包）
 │   ├── repro_pipe_deadlock.py # 管道满死锁复现器（buggy/safe 两模式）
 │   ├── e2e_demo.py            # 完整叙事演练（也被 tests 复用）
 │   ├── rollback_demo.py       # v2→v1→v2 同卷回退演练
@@ -315,8 +393,11 @@ clip-qc/
 ├── tests/
 │   ├── test_scanner.py        # 扫描契约/精确计数/负例/洪水 stderr
 │   ├── test_sweep.py          # 巡检选择性（健康单不被重做）
+│   ├── test_package_ingest.py # 收包/ZIP/WAV 校验与坏包分类（含 4×32MiB 流式用例）
+│   ├── test_package_api.py    # 实跑 uvicorn 的收包 e2e（退件/存活/一致性/RSS）
 │   └── test_service.py        # 拉起 uvicorn 跑完整 e2e
 ├── samples/                   # 交付样例（含 EXPECTED.json）
+│   └── packages/              # 整场 ZIP 样例（好包、末段少一帧、截断/CRC 坏包）
 └── docs/
     ├── runbook.md             # 值班操作手册
     ├── incident-strace.md    # 事故与 strace 取证报告

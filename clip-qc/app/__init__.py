@@ -1,6 +1,6 @@
 """Clip-QC application package."""
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 # Runtime release channel. The Dockerfile bakes QC_RELEASE via a build arg;
 # the local rollback drill restarts the same code with QC_RELEASE=v1.

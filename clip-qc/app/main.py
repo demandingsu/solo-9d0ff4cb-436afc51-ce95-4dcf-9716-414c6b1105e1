@@ -8,10 +8,12 @@ Entry points for the demo:
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from pathlib import Path
 from typing import Any
 
+import anyio
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import BaseModel
@@ -19,6 +21,7 @@ from pydantic import BaseModel
 from . import LOG_MODES, __version__
 from .config import Settings, load_settings
 from .manager import JobManager
+from .package_ingest import PackageRejected
 from .schemas import JobCreate, LogModeRequest
 from .storage import Storage
 
@@ -45,7 +48,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Clip-QC 录音削波质检服务",
         description=(
             "本地质检服务：子进程扫描 16 位单声道 PCM WAV，返回绝对峰值与达到 "
-            "+32767 / -32768 上下限的样本数。\n\n"
+            "+32767 / -32768 上下限的样本数。支持录音机按场次交来的整包 ZIP "
+            "（`POST /packages`）：流式收包、逐段校验，坏包（ZIP 截断/CRC 不符/"
+            "WAV 缺帧等）整包退回且不留工单、不触发扫描。\n\n"
             "演示入口：本页 (/docs) 可直接 Try it out；完整事故演练见仓库 "
             "`docs/runbook.md` 与 `tools/e2e_demo.py`。"
         ),
@@ -71,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "default_log_mode": settings.default_log_mode,
             "uptime_seconds": info["uptime_seconds"],
             "active_jobs": info["active_jobs"],
+            "rss_bytes": info.get("rss_bytes"),
             "data_dir": str(settings.data_dir),
             "docs": "/docs",
         }
@@ -162,6 +168,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             verbose=verbose, timeout_seconds=timeout_seconds,
         )
         return _job_detail(manager, job_id)
+
+    # -------------------------------------------------------------- packages
+    def _package_detail(manager: JobManager, package_id: str) -> dict[str, Any]:
+        package = manager.db.get_package(package_id)
+        if package is None:
+            raise HTTPException(status_code=404, detail=f"package not found: {package_id}")
+        entry_rows = manager.db.list_package_entries(package_id)
+        entries: list[dict[str, Any]] = []
+        for row in entry_rows:
+            item = dict(row)
+            job_id = row.get("job_id")
+            item["job_status"] = None
+            item["absolute_peak"] = None
+            item["clipped_total"] = None
+            if job_id:
+                job = manager.db.get_job(job_id)
+                if job is not None:
+                    item["job_status"] = job["status"]
+                report_row = manager.db.get_report(job_id)
+                report = (report_row or {}).get("report") or {}
+                item["absolute_peak"] = report.get("absolute_peak")
+                item["clipped_total"] = (report.get("clipping") or {}).get(
+                    "at_limits_total")
+            entries.append(item)
+        details = package.get("reject_details")
+        if isinstance(details, str) and details:
+            try:
+                package = {**package, "reject_details": json.loads(details)}
+            except json.JSONDecodeError:
+                pass
+        return {**package, "package_id": package["id"], "entries": entries}
+
+    @app.post("/packages", response_model=None, status_code=201, tags=["packages"],
+              summary="收包：接收整场 ZIP，验过整包后按文件名返回每段工单号")
+    async def submit_package(
+        file: UploadFile = File(...,
+            description="ZIP 包，内为文件名各异的 16 位单声道 PCM WAV（流式收包，不整包入内存）"),
+        label: str | None = None,
+        verbose: bool = False,
+        timeout_seconds: float | None = Query(None, ge=1, le=600),
+    ) -> dict[str, Any]:
+        manager: JobManager = app.state.manager
+        # The heavy work (spool + streaming unzip + WAV header validation +
+        # job creation) runs in a worker thread so the event loop stays free;
+        # UploadFile.read is synchronous against the spooled temporary file.
+        def _process() -> dict[str, Any]:
+            return manager.submit_package(
+                fileobj=file.file, filename=file.filename, label=label,
+                verbose=verbose, timeout_seconds=timeout_seconds,
+            )
+
+        try:
+            result = await anyio.to_thread.run_sync(_process)
+        except PackageRejected as exc:
+            # Bad package: no jobs, no scans, no staging files left behind.
+            raise HTTPException(status_code=422, detail=exc.to_detail())
+        package_id = result["package_id"]
+        return _package_detail(manager, package_id)
+
+    @app.get("/packages", tags=["packages"],
+             summary="列出收包记录（含 accepted/rejected 与退件原因）")
+    async def list_packages(limit: int = Query(200, ge=1, le=1000)) -> dict[str, Any]:
+        manager: JobManager = app.state.manager
+        rows = manager.db.list_packages(limit=limit)
+        return {"count": len(rows), "packages": rows}
+
+    @app.get("/packages/{package_id}", tags=["packages"],
+             summary="查一个包：每段文件名 -> 工单号、状态、峰值与削波计数")
+    async def get_package(package_id: str) -> dict[str, Any]:
+        manager: JobManager = app.state.manager
+        return _package_detail(manager, package_id)
 
     @app.get("/jobs", tags=["jobs"], summary="列出全部工单（含尝试次数与峰值摘要）")
     async def list_jobs(limit: int = Query(200, ge=1, le=1000)) -> dict[str, Any]:

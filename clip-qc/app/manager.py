@@ -28,6 +28,13 @@ from typing import Any
 
 from . import LOG_MODES, MODE_FILE, MODE_LEGACY_BLOCK, MODE_PIPE_DRAIN, __version__
 from .config import Settings
+from .package_ingest import (
+    PackageRejected,
+    ValidatedPackage,
+    cleanup_staging,
+    spool_upload,
+    validate_package_zip,
+)
 from .storage import Storage, utc_now_iso
 
 # Scanner error codes that are deterministic and must not be retried.
@@ -38,6 +45,10 @@ NON_RETRYABLE_CODES = {
 
 def new_job_id() -> str:
     return "J-" + uuid.uuid4().hex[:12].upper()
+
+
+def new_package_id() -> str:
+    return "P-" + uuid.uuid4().hex[:12].upper()
 
 
 def read_proc_diag(pid: int) -> dict[str, Any]:
@@ -74,6 +85,18 @@ def diag_is_pipe_blocked(diag: dict[str, Any]) -> bool:
     wchan = (diag.get("wchan") or "")
     fd2 = diag.get("fd2") or ""
     return "pipe" in wchan and fd2.startswith("pipe:")
+
+
+def read_process_rss_bytes() -> int:
+    """Resident set size of the current (API) process in bytes from /proc."""
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                parts = line.split()
+                return int(parts[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
 
 
 @dataclass
@@ -125,6 +148,9 @@ class JobManager:
         self._chain_meta_lock = threading.RLock()
         self._recover_flags: set[str] = set()
         self._stop = threading.Event()
+        # One package validation at a time keeps the streaming spool and the
+        # staging tree deterministic; scanner concurrency itself is unchanged.
+        self._package_lock = threading.RLock()
 
     # ------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -194,6 +220,168 @@ class JobManager:
         self.db.add_event("upload_saved", {"filename": filename, "bytes": len(data)}, job_id)
         self._spawn_chain(job_id)
         return job_id
+
+    # ------------------------------------------------------- package intake
+    def submit_package(self, *, fileobj, filename: str | None,
+                       label: str | None, verbose: bool,
+                       timeout_seconds: float | None) -> dict[str, Any]:
+        """Stream a ZIP package through validation, then open one job per WAV.
+
+        Runs entirely inside the request's worker thread.  Rejected packages
+        leave no jobs, no staging files and no scanner subprocesses: the
+        rejection is recorded on the ``packages`` row and audited, and the
+        :class:`PackageRejected` is re-raised for the route to translate into
+        an HTTP 422.
+        """
+        with self._package_lock:
+            package_id = new_package_id()
+            staging_dir = self.settings.package_staging_root() / package_id
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            zip_path = staging_dir / "upload.zip"
+
+            try:
+                zip_bytes = spool_upload(
+                    fileobj, zip_path, max_bytes=self.settings.package_max_bytes,
+                )
+            except PackageRejected as exc:
+                self._record_rejected_package(package_id, filename, zip_path, exc)
+                cleanup_staging(staging_dir)
+                raise
+
+            # Structural + per-entry WAV validation. Nothing is turned into a
+            # job until this returns successfully.
+            try:
+                validated = validate_package_zip(
+                    zip_path, staging_dir / "extracted",
+                    max_entries=self.settings.package_max_entries,
+                    max_total_bytes=self.settings.package_max_bytes,
+                )
+            except PackageRejected as exc:
+                self._record_rejected_package(package_id, filename, zip_path, exc)
+                cleanup_staging(staging_dir)
+                raise
+
+            return self._accept_package(
+                package_id=package_id, validated=validated, filename=filename,
+                label=label, verbose=verbose, timeout_seconds=timeout_seconds,
+                zip_bytes=zip_bytes, staging_dir=staging_dir,
+            )
+
+    def _accept_package(self, *, package_id: str, validated: ValidatedPackage,
+                        filename: str | None, label: str | None, verbose: bool,
+                        timeout_seconds: float | None, zip_bytes: int,
+                        staging_dir: Path) -> dict[str, Any]:
+        entries_out: list[dict[str, Any]] = []
+        created: list[tuple[str, Path]] = []
+        try:
+            self.db.insert_package(
+                package_id=package_id, original_filename=filename,
+                zip_bytes=zip_bytes, status="accepted",
+                entry_count=len(validated.entries),
+            )
+            for member in validated.entries:
+                job_id = new_job_id()
+                job_dir = self.settings.job_dir(job_id)
+                job_dir.mkdir(parents=True, exist_ok=True)
+                stored = job_dir / "input.wav"
+                self._link_or_copy(member.staged_path, stored)
+                created.append((job_id, stored))
+
+                member_label = f"{package_id}/{member.name}"
+                if label:
+                    member_label = f"{label}:{member.name}"
+                self.db.insert_job(
+                    job_id=job_id, label=member_label,
+                    source_path=f"{filename or 'package.zip'}::{member.name}",
+                    stored_path=str(stored), verbose=verbose,
+                    timeout_seconds=timeout_seconds, release=self.release,
+                )
+                self.db.insert_package_entry(
+                    package_id=package_id, position=member.position,
+                    name=member.name, job_id=job_id,
+                    sample_rate_hz=member.wav.sample_rate,
+                    declared_frames=member.wav.declared_frames,
+                    actual_frames=member.wav.actual_frames,
+                    data_bytes=member.wav.actual_data_bytes,
+                )
+                entries_out.append({
+                    "name": member.name,
+                    "job_id": job_id,
+                    "position": member.position,
+                    "sample_rate_hz": member.wav.sample_rate,
+                    "declared_frames": member.wav.declared_frames,
+                    "actual_frames": member.wav.actual_frames,
+                })
+
+            # Only now, after every row and file exists, may scanners start.
+            for job_id, _ in created:
+                self._spawn_chain(job_id)
+
+            self.db.add_event("package_accepted", {
+                "package_id": package_id, "filename": filename,
+                "zip_bytes": zip_bytes, "entries": len(entries_out),
+                "job_ids": [item["job_id"] for item in entries_out],
+            })
+        except Exception:
+            # Defensive rollback: no half-created package may trigger scans.
+            for job_id, stored in created:
+                try:
+                    stored.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                try:
+                    self.settings.job_dir(job_id).rmdir()
+                except OSError:
+                    pass
+            cleanup_staging(staging_dir)
+            raise
+        finally:
+            # Staging WAVs are hard-linked/copied into job dirs; the upload
+            # copy and extraction tree are not needed once accepted.
+            cleanup_staging(staging_dir)
+
+        return {
+            "package_id": package_id,
+            "status": "accepted",
+            "filename": filename,
+            "zip_bytes": zip_bytes,
+            "entry_count": len(entries_out),
+            "entries": entries_out,
+        }
+
+    def _record_rejected_package(self, package_id: str, filename: str | None,
+                                 zip_path: Path, exc: PackageRejected) -> None:
+        zip_bytes = zip_path.stat().st_size if zip_path.exists() else 0
+        self.db.insert_package(
+            package_id=package_id, original_filename=filename,
+            zip_bytes=zip_bytes, status="rejected",
+            reject_scope=exc.scope, reject_reason=exc.reason,
+            reject_message=exc.message, reject_entry=exc.entry,
+            reject_details=exc.details,
+        )
+        self.db.add_event("package_rejected", {
+            "package_id": package_id, "filename": filename,
+            "scope": exc.scope, "reason": exc.reason,
+            "entry": exc.entry, "message": exc.message,
+            "details": exc.details,
+        })
+
+    @staticmethod
+    def _link_or_copy(source: Path, dest: Path) -> None:
+        """Hard-link the staged member into the job dir; fall back to a copy.
+
+        Hard links cost no extra disk and no resident memory; the fallback
+        keeps the flow working across filesystems.
+        """
+        try:
+            os.link(source, dest)
+        except OSError:
+            with open(source, "rb") as src, open(dest, "wb") as dst:
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
 
     # ----------------------------------------------------------- mode switch
     def switch_log_mode(self, mode: str) -> dict[str, Any]:
@@ -313,6 +501,7 @@ class JobManager:
             "active_jobs": len(actives),
             "active": active_info,
             "data_dir": str(self.settings.data_dir),
+            "rss_bytes": read_process_rss_bytes(),
         }
 
     def active_snapshot(self, job_id: str) -> dict[str, Any] | None:

@@ -23,14 +23,19 @@ echo "==================================================================="
 "$PY" -m unittest tests.test_scanner -v
 
 echo "==================================================================="
-echo " [3/4] stuck-sweep selectivity tests"
+echo " [3/5] stuck-sweep selectivity tests"
 echo "==================================================================="
 "$PY" -m unittest tests.test_sweep -v
 
 echo "==================================================================="
-echo " [4/4] full service + e2e narrative scenario"
+echo " [4/5] package intake unit tests (ZIP/WAV validation, rejections)"
 echo "==================================================================="
-"$PY" -m unittest tests.test_service -v
+"$PY" -m unittest tests.test_package_ingest -v
+
+echo "==================================================================="
+echo " [5/5] full service + e2e narrative + package API scenario"
+echo "==================================================================="
+"$PY" -m unittest tests.test_service tests.test_package_api -v
 
 echo
 echo "SELF-TEST PASSED"

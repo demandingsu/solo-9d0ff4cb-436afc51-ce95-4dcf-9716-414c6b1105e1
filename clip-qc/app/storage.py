@@ -79,6 +79,37 @@ CREATE TABLE IF NOT EXISTS kv (
     k TEXT PRIMARY KEY,
     v TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS packages (
+    id TEXT PRIMARY KEY,
+    original_filename TEXT,
+    status TEXT NOT NULL,             -- accepted | rejected
+    entry_count INTEGER NOT NULL DEFAULT 0,
+    zip_bytes INTEGER,
+    reject_scope TEXT,                -- package | entry (only when rejected)
+    reject_reason TEXT,
+    reject_message TEXT,
+    reject_entry TEXT,
+    reject_details TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS package_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    package_id TEXT NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    job_id TEXT,
+    sample_rate_hz INTEGER,
+    declared_frames INTEGER,
+    actual_frames INTEGER,
+    data_bytes INTEGER,
+    created_at TEXT NOT NULL,
+    UNIQUE(package_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pkg_entries_pkg ON package_entries(package_id);
 """
 
 
@@ -289,3 +320,74 @@ class Storage:
     def report_count(self) -> int:
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) AS c FROM reports").fetchone()["c"])
+
+    # ------------------------------------------------------------- packages
+    def insert_package(self, *, package_id: str, original_filename: str | None,
+                       zip_bytes: int, status: str = "accepted",
+                       reject_scope: str | None = None, reject_reason: str | None = None,
+                       reject_message: str | None = None, reject_entry: str | None = None,
+                       reject_details: Any = None,
+                       entry_count: int = 0) -> None:
+        now = utc_now_iso()
+        details_text = (
+            reject_details if isinstance(reject_details, str)
+            else json.dumps(reject_details, ensure_ascii=False) if reject_details is not None
+            else None
+        )
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO packages(id, original_filename, status, entry_count, zip_bytes,
+                                        reject_scope, reject_reason, reject_message,
+                                        reject_entry, reject_details, created_at, updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (package_id, original_filename, status, entry_count, zip_bytes,
+                 reject_scope, reject_reason, reject_message, reject_entry,
+                 details_text, now, now),
+            )
+
+    def update_package(self, package_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        fields["updated_at"] = utc_now_iso()
+        if "reject_details" in fields and not isinstance(fields["reject_details"], str):
+            fields["reject_details"] = json.dumps(
+                fields["reject_details"], ensure_ascii=False)
+        cols = ", ".join(f"{k}=?" for k in fields)
+        values = list(fields.values()) + [package_id]
+        with self._lock:
+            self._conn.execute(f"UPDATE packages SET {cols} WHERE id=?", values)
+
+    def get_package(self, package_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM packages WHERE id=?", (package_id,)).fetchone()
+            return dict(row) if row else None
+
+    def list_packages(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM packages ORDER BY created_at DESC LIMIT ?",
+                (limit,)).fetchall()
+            return [dict(r) for r in rows]
+
+    def insert_package_entry(self, *, package_id: str, position: int, name: str,
+                             job_id: str | None, sample_rate_hz: int | None,
+                             declared_frames: int | None, actual_frames: int | None,
+                             data_bytes: int | None) -> None:
+        now = utc_now_iso()
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO package_entries(package_id, position, name, job_id,
+                                               sample_rate_hz, declared_frames,
+                                               actual_frames, data_bytes, created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (package_id, position, name, job_id, sample_rate_hz,
+                 declared_frames, actual_frames, data_bytes, now),
+            )
+
+    def list_package_entries(self, package_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM package_entries WHERE package_id=? ORDER BY position ASC",
+                (package_id,)).fetchall()
+            return [dict(r) for r in rows]

@@ -51,6 +51,11 @@ class Settings:
     job_timeout_seconds: float = field(default_factory=lambda: _env_float("QC_JOB_TIMEOUT_SECONDS", 120.0))
     max_attempts: int = field(default_factory=lambda: max(1, _env_int("QC_MAX_ATTEMPTS", 5)))
     recover_on_start: bool = field(default_factory=lambda: _env("QC_RECOVER_ON_START", "1") not in ("0", "false", "False", "no"))
+    # Whole-package intake limits. The recorder packages a handful of WAV
+    # segments per session; the default ceiling comfortably covers four
+    # 32 MiB PCM segments plus ZIP overhead.
+    package_max_bytes: int = field(default_factory=lambda: max(1, _env_int("QC_PACKAGE_MAX_BYTES", 512 * 1024 * 1024)))
+    package_max_entries: int = field(default_factory=lambda: max(1, _env_int("QC_PACKAGE_MAX_ENTRIES", 64)))
 
     def __post_init__(self) -> None:
         # dataclass frozen: object.__setattr__ is required.
@@ -77,6 +82,12 @@ class Settings:
 
     def job_dir(self, job_id: str) -> Path:
         return self.data_dir / "jobs" / job_id
+
+    def package_dir(self, package_id: str) -> Path:
+        return self.data_dir / "packages" / package_id
+
+    def package_staging_root(self) -> Path:
+        return self.data_dir / "staging"
 
     def python_executable(self) -> str:
         # The API process runs under the project interpreter; the scanner is

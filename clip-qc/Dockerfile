@@ -10,7 +10,9 @@ ENV QC_RELEASE=${RELEASE} \
     QC_DATA_DIR=/data \
     QC_SAMPLES_DIR=/samples \
     QC_ALLOWED_ROOTS=/samples:/data \
-    QC_LOG_MODE=file
+    QC_LOG_MODE=file \
+    QC_PACKAGE_MAX_BYTES=536870912 \
+    QC_PACKAGE_MAX_ENTRIES=64
 
 WORKDIR /app
 

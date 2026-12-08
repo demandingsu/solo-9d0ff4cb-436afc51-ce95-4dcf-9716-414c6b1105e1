@@ -1,0 +1,61 @@
+{
+  "corrupt_crc.zip": {
+    "expected_outcome": "rejected",
+    "reject_reason": "entry_crc_mismatch",
+    "reject_scope": "package"
+  },
+  "corrupt_truncated.zip": {
+    "expected_outcome": "rejected",
+    "reject_reason": "zip_truncated",
+    "reject_scope": "package"
+  },
+  "session_good.zip": {
+    "entry_count": 4,
+    "expected_outcome": "accepted",
+    "segments": {
+      "recorder01_sessionA_seg01_16k_mono_s16.wav": {
+        "absolute_peak": 32768,
+        "at_limits_total": 400,
+        "at_negative_minus_32768": 200,
+        "at_positive_max_32767": 200,
+        "frames": 8000,
+        "position": 0,
+        "sha256": "a88a7a25ba8052e6d99b0b2dbf92b3ba1f98fe7f503f4e49c4f81018d06e55ff"
+      },
+      "recorder01_sessionA_seg02_16k_mono_s16.wav": {
+        "absolute_peak": 12000,
+        "at_limits_total": 0,
+        "at_negative_minus_32768": 0,
+        "at_positive_max_32767": 0,
+        "frames": 8000,
+        "position": 1,
+        "sha256": "e0fba550825f7dee03306385b26e9044b4ad4c0ce04449a57b8a99bbc22ae39b"
+      },
+      "recorder01_sessionA_seg03_16k_mono_s16.wav": {
+        "absolute_peak": 32768,
+        "at_limits_total": 800,
+        "at_negative_minus_32768": 400,
+        "at_positive_max_32767": 400,
+        "frames": 8000,
+        "position": 2,
+        "sha256": "dd4c8b6791cac3570e13b86afadf58fd43f5c734c4352fc1087767edb71a9fb6"
+      },
+      "recorder01_sessionA_seg04_16k_mono_s16.wav": {
+        "absolute_peak": 8000,
+        "at_limits_total": 0,
+        "at_negative_minus_32768": 0,
+        "at_positive_max_32767": 0,
+        "frames": 8000,
+        "position": 3,
+        "sha256": "0580767374fdaed1e17e6c82ea58cf7cd40201f4a36d5df215709eb22a0fa989"
+      }
+    }
+  },
+  "session_missing_frame.zip": {
+    "expected_outcome": "rejected",
+    "note": "last segment payload is one frame short; ZIP CRC is valid",
+    "reject_entry": "recorder01_sessionA_seg04_16k_mono_s16.wav",
+    "reject_reason": "wav_missing_frames",
+    "reject_scope": "entry"
+  }
+}

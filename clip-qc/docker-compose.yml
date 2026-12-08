@@ -29,6 +29,9 @@ services:
       QC_RELEASE: ${QC_RELEASE:-v2}
       QC_JOB_TIMEOUT_SECONDS: ${QC_JOB_TIMEOUT_SECONDS:-120}
       QC_MAX_ATTEMPTS: ${QC_MAX_ATTEMPTS:-5}
+      # Whole-session ZIP intake ceilings (per upload / per member count).
+      QC_PACKAGE_MAX_BYTES: ${QC_PACKAGE_MAX_BYTES:-536870912}
+      QC_PACKAGE_MAX_ENTRIES: ${QC_PACKAGE_MAX_ENTRIES:-64}
     volumes:
       - qc-data:/data
       - ./samples:/samples:ro
